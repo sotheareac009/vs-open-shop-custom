@@ -20,6 +20,7 @@ function premium_product_grid_shortcode( $atts ) {
         'show_description' => 'true',
         'listing_type'                  => 'grid',   // 'grid' | 'table'
         'show_product_listing_header'   => 'true',   // show/hide table thead
+        'special_condition'             => 'false',
     ), $atts, 'premium_products' );
 
     // Normalise: strip whitespace/newlines that multiline shortcode syntax can inject
@@ -85,6 +86,7 @@ function premium_product_grid_shortcode( $atts ) {
          data-cart="<?php echo esc_attr( $atts['cart'] ); ?>"
          data-show-description="<?php echo esc_attr( $atts['show_description'] ); ?>"
          data-pagination-type="<?php echo esc_attr( $atts['pagination_type'] ); ?>"
+         data-special-condition="<?php echo esc_attr( $atts['special_condition'] ); ?>"
          data-listing-type="<?php echo esc_attr( $atts['listing_type'] ); ?>">
 
         <?php if ( $atts['filter'] === 'true' && ! is_wp_error( $product_categories ) && ! empty( $product_categories ) ) : ?>
@@ -366,6 +368,7 @@ function ppg_ajax_paginate_handler() {
         'cart'             => sanitize_text_field( $_POST['cart']             ?? 'true' ),
         'show_description' => sanitize_text_field( $_POST['show_description'] ?? 'true' ),
         'pagination_type'  => sanitize_text_field( $_POST['pagination_type']  ?? 'normal' ),
+        'special_condition'=> sanitize_text_field( $_POST['special_condition']?? 'false' ),
         'listing_type'     => sanitize_text_field( $_POST['listing_type']     ?? 'grid' ),
     );
 

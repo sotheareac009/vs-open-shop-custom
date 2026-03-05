@@ -9,6 +9,7 @@
         initInfiniteScroll();
         initAjaxPagination();
         initQuickView();
+        initSpecialConditionCart();
     });
 
     /* ── AJAX Pagination (normal mode, no page reload) ───────────── */
@@ -73,6 +74,7 @@
         fd.append('cart', d.cart || 'true');
         fd.append('show_description', d.showDescription || 'true');
         fd.append('pagination_type', d.paginationType || 'normal');
+        fd.append('special_condition', d.specialCondition || 'false');
         fd.append('listing_type', d.listingType || 'grid');   // ← key fix
 
         fetch(ppgParams.ajaxUrl, { method: 'POST', body: fd, credentials: 'same-origin' })
@@ -293,12 +295,12 @@
             if (!row) return;
             var modal = document.getElementById('ppg-qv-modal');
             if (!modal) return;
-            modal.querySelector('.ppg-qv-image').src        = row.dataset.qvImage || '';
-            modal.querySelector('.ppg-qv-image').alt        = row.dataset.qvName  || '';
-            modal.querySelector('.ppg-qv-name').textContent = row.dataset.qvName  || '';
-            modal.querySelector('.ppg-qv-price').innerHTML  = row.dataset.qvPrice || '';
-            modal.querySelector('.ppg-qv-desc').textContent = row.dataset.qvDesc  || '';
-            modal.querySelector('.ppg-qv-link').href        = row.dataset.qvUrl   || '#';
+            modal.querySelector('.ppg-qv-image').src = row.dataset.qvImage || '';
+            modal.querySelector('.ppg-qv-image').alt = row.dataset.qvName || '';
+            modal.querySelector('.ppg-qv-name').textContent = row.dataset.qvName || '';
+            modal.querySelector('.ppg-qv-price').innerHTML = row.dataset.qvPrice || '';
+            modal.querySelector('.ppg-qv-desc').textContent = row.dataset.qvDesc || '';
+            modal.querySelector('.ppg-qv-link').href = row.dataset.qvUrl || '#';
             modal.hidden = false;
             document.body.style.overflow = 'hidden';
         });
@@ -313,6 +315,91 @@
                 var modal = document.getElementById('ppg-qv-modal');
                 if (modal) { modal.hidden = true; document.body.style.overflow = ''; }
             }
+        });
+    }
+
+    /* ── Special Condition Cart Override ─────────────────────────── */
+    function initSpecialConditionCart() {
+
+        // ── Step 1: Strip WC AJAX class on DOM-ready ─────────────
+        // WooCommerce's wc-add-to-cart.js uses a jQuery delegated listener on
+        // document that targets `.ajax_add_to_cart`. By removing that class (and
+        // the href) NOW, before WC's handler can map them, WC will simply skip
+        // these buttons. We mark them with data-ppg-special so our handler finds them.
+        function neutralize(root) {
+            (root || document).querySelectorAll(
+                '.ppg-container[data-special-condition="true"] .add_to_cart_button'
+            ).forEach(function (btn) {
+                btn.classList.remove('ajax_add_to_cart');
+                btn.removeAttribute('href');
+                btn.setAttribute('type', 'button');
+                btn.dataset.ppgSpecial = '1';
+            });
+        }
+        neutralize();   // run immediately (inside DOMContentLoaded)
+
+        // ── Step 2: Own click handler ─────────────────────────────
+        document.addEventListener('click', function (e) {
+            var btn = e.target.closest('[data-ppg-special="1"]');
+            if (!btn) return;
+
+            e.preventDefault();
+            e.stopPropagation();
+
+            // ── Login gate ────────────────────────────────────────
+            if ((ppgParams.isLoggedIn || '').trim() !== 'true') {
+                window.location.href = ppgParams.loginUrl || '/wp-login.php';
+                return;
+            }
+
+            var container = btn.closest('.ppg-container');
+            if (!container) return;
+
+            var productId = (btn.getAttribute('data-product_id') || '').trim();
+            if (!productId) return;
+
+            // Disable button while processing
+            btn.disabled = true;
+            var originalHTML = btn.innerHTML;
+            btn.innerHTML = '...';
+
+            // ── Add to WC cart via AJAX (WC is source of truth) ──
+            var fd = new FormData();
+            fd.append('action', 'shopys_special_add_to_cart');
+            fd.append('nonce', ppgParams.nonce);
+            fd.append('product_id', productId);
+            fd.append('quantity', 1);
+
+            fetch(ppgParams.ajaxUrl, {
+                method: 'POST',
+                body: fd,
+                credentials: 'same-origin',
+            })
+                .then(function (r) { return r.json(); })
+                .then(function (data) {
+                    if (data.success) {
+                        // WC cart updated — sync localStorage and re-render cart summary
+                        if (typeof window.shopysSyncWcCart === 'function') {
+                            window.shopysSyncWcCart();
+                        }
+                        btn.innerHTML = '\u2713 Added!';
+                        setTimeout(function () {
+                            btn.innerHTML = originalHTML;
+                            btn.disabled = false;
+                        }, 2000);
+                    } else if (data.data && data.data.code === 'not_logged_in') {
+                        window.location.href = ppgParams.loginUrl || '/wp-login.php';
+                    } else {
+                        btn.innerHTML = originalHTML;
+                        btn.disabled = false;
+                        console.warn('Add to cart failed:', data);
+                    }
+                })
+                .catch(function (err) {
+                    console.error('Add to cart error:', err);
+                    btn.innerHTML = originalHTML;
+                    btn.disabled = false;
+                });
         });
     }
 

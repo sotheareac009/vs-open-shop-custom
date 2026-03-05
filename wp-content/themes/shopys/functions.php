@@ -264,8 +264,10 @@ function shopys_product_grid_assets() {
             true
         );
         wp_localize_script( 'shopys-product-grid-js', 'ppgParams', array(
-            'ajaxUrl' => admin_url( 'admin-ajax.php' ),
-            'nonce'   => wp_create_nonce( 'ppg_ajax_nonce' ),
+            'ajaxUrl'    => admin_url( 'admin-ajax.php' ),
+            'nonce'      => wp_create_nonce( 'ppg_ajax_nonce' ),
+            'isLoggedIn' => is_user_logged_in() ? 'true' : 'false',
+            'loginUrl'   => wp_login_url( get_permalink() ),
         ) );
         // Products-by-category CSS
         wp_enqueue_style(
@@ -286,6 +288,69 @@ function shopys_product_grid_assets() {
     }
 }
 add_action( 'wp_enqueue_scripts', 'shopys_product_grid_assets' );
+
+// ── AJAX: Special condition — add to WC cart ─────────────────────────────────
+add_action( 'wp_ajax_shopys_special_add_to_cart',        'shopys_ajax_special_add_to_cart' );
+add_action( 'wp_ajax_nopriv_shopys_special_add_to_cart', 'shopys_ajax_special_add_to_cart' );
+
+function shopys_ajax_special_add_to_cart() {
+    check_ajax_referer( 'ppg_ajax_nonce', 'nonce' );
+
+    // Must be logged in
+    if ( ! is_user_logged_in() ) {
+        wp_send_json_error( array( 'code' => 'not_logged_in' ) );
+    }
+
+    if ( ! function_exists( 'WC' ) ) wp_send_json_error();
+
+    $product_id = intval( $_POST['product_id'] ?? 0 );
+    $quantity   = max( 1, intval( $_POST['quantity'] ?? 1 ) );
+
+    if ( ! $product_id ) wp_send_json_error( array( 'message' => 'Invalid product' ) );
+
+    // Check if already in cart — increment qty instead of adding duplicate
+    $cart = WC()->cart;
+    $found_key = '';
+    foreach ( $cart->get_cart() as $key => $item ) {
+        if ( (int) $item['product_id'] === $product_id ) {
+            $found_key = $key;
+            break;
+        }
+    }
+
+    if ( $found_key ) {
+        $cart->set_quantity( $found_key, $cart->get_cart_item( $found_key )['quantity'] + $quantity );
+    } else {
+        $cart->add_to_cart( $product_id, $quantity );
+    }
+
+    $cart->calculate_totals();
+    wp_send_json_success( array( 'count' => $cart->get_cart_contents_count() ) );
+}
+
+// ── AJAX: Special condition — remove from WC cart by product ID ──────────────
+add_action( 'wp_ajax_shopys_special_remove_from_cart',        'shopys_ajax_special_remove_from_cart' );
+add_action( 'wp_ajax_nopriv_shopys_special_remove_from_cart', 'shopys_ajax_special_remove_from_cart' );
+
+function shopys_ajax_special_remove_from_cart() {
+    check_ajax_referer( 'shopys_cart_nonce', 'nonce' );
+
+    if ( ! function_exists( 'WC' ) ) wp_send_json_error();
+
+    $product_id = intval( $_POST['product_id'] ?? 0 );
+    if ( ! $product_id ) wp_send_json_error( array( 'message' => 'Invalid product' ) );
+
+    $cart = WC()->cart;
+    foreach ( $cart->get_cart() as $key => $item ) {
+        if ( (int) $item['product_id'] === $product_id ) {
+            $cart->remove_cart_item( $key );
+            break;
+        }
+    }
+
+    $cart->calculate_totals();
+    wp_send_json_success( array( 'count' => $cart->get_cart_contents_count() ) );
+}
 
 /**********************/
 // Force custom single product template
@@ -445,37 +510,3 @@ function shopys_announcement_banner() {
     <?php
 }
 add_action( 'open_shop_below_header', 'shopys_announcement_banner', 1 );
-// ── Force User Login Before Adding to Cart (AJAX & Standard) ────────────────
-add_filter( 'woocommerce_add_to_cart_validation', 'shopys_force_login_add_to_cart_validation', 10, 3 );
-function shopys_force_login_add_to_cart_validation( $passed, $product_id, $quantity ) {
-    if ( ! is_user_logged_in() ) {
-        wc_add_notice( __( 'Please login to your account to add products to your cart.', 'shopys' ), 'error' );
-        
-        // WooCommerce uses custom endpoints for frontend AJAX, so we have to manually check it
-        $is_wc_ajax = isset( $_GET['wc-ajax'] ) && $_GET['wc-ajax'] === 'add_to_cart';
-        $is_wp_ajax = wp_doing_ajax();
-        
-        if ( $is_wc_ajax || $is_wp_ajax ) {
-            wp_send_json( array(
-                'error'       => true,
-                'product_url' => wc_get_page_permalink( 'myaccount' )
-            ) );
-            exit;
-        }
-        
-        $passed = false;
-    }
-    return $passed;
-}
-
-// ── Redirect Guest to Login Page on Standard Form Submit ────────────────────
-add_action( 'template_redirect', 'shopys_redirect_guest_add_to_cart_fallback' );
-function shopys_redirect_guest_add_to_cart_fallback() {
-    if ( ! is_user_logged_in() && isset( $_REQUEST['add-to-cart'] ) ) {
-        if ( ! wp_doing_ajax() && ! isset( $_GET['wc-ajax'] ) ) {
-            wc_add_notice( __( 'Please login to your account to add products to your cart.', 'shopys' ), 'error' );
-            wp_safe_redirect( wc_get_page_permalink( 'myaccount' ) );
-            exit;
-        }
-    }
-}

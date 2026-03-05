@@ -16,10 +16,13 @@ add_shortcode( 'cart_summary', 'shopys_cart_summary_shortcode' );
 
 function shopys_cart_summary_shortcode( $atts ) {
     $atts = shortcode_atts( array(
-        'show_checkout' => 'true',
-        'show_print'    => 'true',
-        'title'         => '',
+        'show_checkout'    => 'true',
+        'show_print'       => 'true',
+        'title'            => '',
+        'special_condition'=> 'false',
     ), $atts, 'cart_summary' );
+
+    $is_special = ( trim( strtolower( $atts['special_condition'] ) ) === 'true' );
 
     if ( ! function_exists( 'WC' ) ) return '';
 
@@ -32,11 +35,64 @@ function shopys_cart_summary_shortcode( $atts ) {
     <div class="shopys-cs"
          data-show-checkout="<?php echo esc_attr( $atts['show_checkout'] ); ?>"
          data-show-print="<?php echo esc_attr( $atts['show_print'] ); ?>"
-         data-title="<?php echo esc_attr( $atts['title'] ); ?>">
+         data-title="<?php echo esc_attr( $atts['title'] ); ?>"
+         data-special-condition="<?php echo esc_attr( $atts['special_condition'] ); ?>">
 
         <?php if ( $atts['title'] ) : ?>
             <h3 class="shopys-cs__heading"><?php echo esc_html( $atts['title'] ); ?></h3>
         <?php endif; ?>
+
+        <?php if ( $is_special ) : ?>
+        <!-- ── SPECIAL CONDITION MODE: JS renders from localStorage ── -->
+        <div class="shopys-cs__table-wrap" id="shopys-cs-special-table">
+            <!-- Header (always visible) -->
+            <div class="shopys-cs__row shopys-cs__row--head">
+                <div class="shopys-cs__col-product"><?php esc_html_e( 'Product', 'shopys' ); ?></div>
+                <div class="shopys-cs__col-price"><?php esc_html_e( 'Price', 'shopys' ); ?></div>
+                <div class="shopys-cs__col-qty"><?php esc_html_e( 'Qty', 'shopys' ); ?></div>
+                <div class="shopys-cs__col-total"><?php esc_html_e( 'Subtotal', 'shopys' ); ?></div>
+                <div class="shopys-cs__col-remove"></div>
+            </div>
+            <!-- JS injects rows here -->
+            <div class="shopys-cs__special-items"></div>
+        </div>
+
+        <!-- Empty state (hidden by default, shown by JS when no items) -->
+        <div class="shopys-cs__empty shopys-cs__empty--special" style="display:none;">
+            <svg width="52" height="52" viewBox="0 0 24 24" fill="none" stroke="#13e800" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/>
+                <path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"/>
+            </svg>
+            <p><?php esc_html_e( 'No items added yet.', 'shopys' ); ?></p>
+        </div>
+
+        <!-- ── Bottom Row: Buttons + Totals ── -->
+        <div class="shopys-cs__bottom">
+            <div class="shopys-cs__actions">
+                <?php if ( $atts['show_checkout'] === 'true' ) : ?>
+                <a href="<?php echo esc_url( wc_get_checkout_url() ); ?>" class="shopys-cs__checkout-btn">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
+                    <?php esc_html_e( 'Proceed to Checkout', 'shopys' ); ?>
+                </a>
+                <?php endif; ?>
+                <?php if ( $atts['show_print'] === 'true' ) : ?>
+                <a href="<?php echo esc_url( add_query_arg( 'shopys_cart_invoice', '1', home_url( '/' ) ) ); ?>"
+                   target="_blank" rel="noopener" class="shopys-cs__print-btn">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
+                    <?php esc_html_e( 'Print Invoice', 'shopys' ); ?>
+                </a>
+                <?php endif; ?>
+            </div>
+            <!-- Totals: JS calculates & injects -->
+            <div class="shopys-cs__totals" id="shopys-cs-special-totals">
+                <div class="shopys-cs__totals-total">
+                    <span><?php esc_html_e( 'Total', 'shopys' ); ?></span>
+                    <span class="shopys-cs__special-total-val">—</span>
+                </div>
+            </div>
+        </div><!-- /.shopys-cs__bottom -->
+
+        <?php else : ?>
 
         <?php if ( $cart->is_empty() ) : ?>
         <!-- Empty cart -->
@@ -170,7 +226,8 @@ function shopys_cart_summary_shortcode( $atts ) {
 
         </div><!-- /.shopys-cs__bottom -->
 
-        <?php endif; ?>
+        <?php endif; // is_empty ?>
+        <?php endif; // is_special ?>
     </div>
     <?php
     return ob_get_clean();
@@ -225,6 +282,39 @@ function shopys_ajax_refresh_cart_summary() {
         'html'  => shopys_cart_summary_shortcode( $atts ),
         'count' => WC()->cart->get_cart_contents_count(),
     ) );
+}
+
+// ── AJAX: Get WC cart items as JSON (for special_condition localStorage sync) ──
+add_action( 'wp_ajax_shopys_get_wc_cart_items',        'shopys_ajax_get_wc_cart_items' );
+add_action( 'wp_ajax_nopriv_shopys_get_wc_cart_items', 'shopys_ajax_get_wc_cart_items' );
+
+function shopys_ajax_get_wc_cart_items() {
+    check_ajax_referer( 'shopys_cart_nonce', 'nonce' );
+    if ( ! function_exists( 'WC' ) ) wp_send_json_error();
+
+    WC()->cart->calculate_totals();
+    $cart_items = WC()->cart->get_cart();
+    $result = array();
+
+    foreach ( $cart_items as $cart_item_key => $item ) {
+        $product   = $item['data'];
+        $thumb_id  = $product->get_image_id();
+        $thumb_url = $thumb_id ? wp_get_attachment_image_url( $thumb_id, 'thumbnail' ) : wc_placeholder_img_src();
+        $price     = (float) wc_get_price_including_tax( $product );
+
+        $result[] = array(
+            'id'           => (string) $product->get_id(),
+            'sku'          => $product->get_sku(),
+            'name'         => $product->get_name(),
+            'price'        => wc_price( $price ),
+            'price_raw'    => $price,
+            'image'        => $thumb_url,
+            'quantity'     => (int) $item['quantity'],
+            'cart_item_key'=> $cart_item_key,
+        );
+    }
+
+    wp_send_json_success( $result );
 }
 
 // ── Enqueue CSS + JS ───────────────────────────────────────────────
